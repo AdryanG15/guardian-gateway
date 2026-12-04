@@ -1,9 +1,13 @@
 # The Guardian Integration Gateway
 
+[![CI](https://github.com/AdryanG15/guardian-gateway/actions/workflows/ci.yml/badge.svg)](https://github.com/AdryanG15/guardian-gateway/actions/workflows/ci.yml)
+
 A secure middleware service that sits between untrusted user input and an AI
 provider. It redacts PII **before** the prompt leaves the process, encrypts the
 original text at rest for auditing, and wraps the upstream call in a circuit
 breaker so a failing provider cannot take the API down.
+
+**Repository:** https://github.com/AdryanG15/guardian-gateway
 
 **Stack:** Python 3.12 / FastAPI · Docker Compose · pytest · no external
 services required.
