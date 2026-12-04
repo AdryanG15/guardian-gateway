@@ -1,0 +1,5 @@
+# Extra tooling used only to render docs/demo.mp4 from a real terminal session.
+pillow==11.1.0
+imageio==2.36.1
+imageio-ffmpeg==0.6.0
+numpy

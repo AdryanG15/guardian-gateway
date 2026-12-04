@@ -1,0 +1,45 @@
+services:
+  guardian-gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: guardian-integration-gateway:latest
+    container_name: guardian-gateway
+    ports:
+      - "8000:8000"
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-dev-admin-token-change-me}
+      AUDIT_ENCRYPTION_KEY: ${AUDIT_ENCRYPTION_KEY:-}
+      CIRCUIT_FAILURE_THRESHOLD: ${CIRCUIT_FAILURE_THRESHOLD:-3}
+      CIRCUIT_RECOVERY_TIMEOUT_SECONDS: ${CIRCUIT_RECOVERY_TIMEOUT_SECONDS:-15}
+      MOCK_AI_DELAY_SECONDS: ${MOCK_AI_DELAY_SECONDS:-2}
+      MOCK_AI_FAILURE_MODE: ${MOCK_AI_FAILURE_MODE:-never}
+      ALLOW_MOCK_FAILURE_INJECTION: ${ALLOW_MOCK_FAILURE_INJECTION:-true}
+      MAX_MESSAGE_LENGTH: ${MAX_MESSAGE_LENGTH:-4000}
+      MAX_BODY_BYTES: ${MAX_BODY_BYTES:-16384}
+      RATE_LIMIT_PER_MINUTE: ${RATE_LIMIT_PER_MINUTE:-120}
+    volumes:
+      - guardian-data:/app/data
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+
+volumes:
+  guardian-data:

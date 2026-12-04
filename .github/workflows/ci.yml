@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: pytest (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.9", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+      - name: Run tests
+        run: pytest
+
+  docker:
+    name: docker build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        run: docker build -t guardian-integration-gateway:ci .
+      - name: Smoke test health endpoint
+        run: |
+          docker run -d --name guardian -p 8000:8000 \
+            -e ADMIN_TOKEN=ci-admin-token-0123456789 \
+            -e ALLOW_MOCK_FAILURE_INJECTION=false \
+            guardian-integration-gateway:ci
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:8000/health; then exit 0; fi
+            sleep 1
+          done
+          docker logs guardian
+          exit 1
+      - name: Show logs
+        if: always()
+        run: docker logs guardian || true

@@ -1,0 +1,215 @@
+
+== Guardian Integration Gateway - local demo ==
+Python : Python 3.9.6
+Data   : /var/folders/5_/yc84cx7x7hz779fkj6b3thqw0000gn/T//guardian-demo.DwwARd
+-- Starting API (uvicorn, factory mode)
+
+== 1. Health check ==
+{
+  "status": "ok",
+  "service": "Guardian Integration Gateway",
+  "version": "1.0.0",
+  "circuit": "CLOSED"
+}
+
+== 2. Happy path - PII is redacted before the AI call ==
+Request message contains an email, a card number and an SSN.
+HTTP 200 | round-trip 2.012251s
+{
+  "requestId": "90fa83efc27d4d84a44661f127e7b7fc",
+  "userId": "alice_01",
+  "sanitizedMessage": "Hi, I am Alice. Email <REDACTED: EMAIL>, my card is <REDACTED: CREDIT_CARD> and my SSN is <REDACTED: SSN>. Can you help?",
+  "redactions": {
+    "email": 1,
+    "credit_card": 1,
+    "ssn": 1
+  },
+  "answer": "Generated Answer: This is a simulated AI response based on the sanitized request (120 chars). Preview: 'Hi, I am Alice. Email <REDACTED: EMAIL>, my card is <REDACTED: CREDIT_CARD> and '",
+  "status": "ok",
+  "latencyMs": 2001,
+  "circuitState": "CLOSED"
+}
+
+== 3. Audit database on disk ==
+-- Only the redacted message is plaintext; the original is encrypted.
+redactedMessage  : Hi, I am Alice. Email <REDACTED: EMAIL>, my card is <REDACTED: CREDIT_CARD> and my SSN is <REDACTED: SSN>. Can you help?
+originalEncrypted: gAAAAABrElVvfKOfWJYb5DlCfeIo5uVU-AcT6z3Y5YnxDK_KBzcUadwXZJfyJbqrP8jVtwDHu6aM...
+originalFingerprint: f13b164e94ac42e319f80f2a457f1af7cec4e9ed80d7f80ce6db07d17b03b81b
+prevHash         : 00000000000000000000000000000000...
+entryHash        : 0e349070ca96ac6b99cd9624c66d7b6b...
+-- Grep the raw audit file for the original email
+OK: original email is not present in audit_log.json
+
+== 4. Inject upstream failures (admin token required) ==
+{
+  "status": "ok",
+  "mockAI": {
+    "delaySeconds": 2.0,
+    "failureMode": "always",
+    "pendingNextFailures": 0
+  }
+}
+
+== 5. Three consecutive AI failures trip the circuit breaker ==
+Each failing call still waits for the 2s upstream timeout.
+-- Failure attempt 1
+HTTP 502 | round-trip 2.007898s
+{
+  "requestId": "c1d710738b2c4fddb736b85248d06553",
+  "userId": "bob_02",
+  "sanitizedMessage": "Please summarise this ticket.",
+  "redactions": {},
+  "answer": "Service Busy",
+  "status": "upstream_error",
+  "latencyMs": 2002,
+  "circuitState": "CLOSED",
+  "detail": "Upstream AI unavailable"
+}
+-- Failure attempt 2
+HTTP 502 | round-trip 2.006245s
+{
+  "requestId": "b7fa385b32ed434aba140f1f185c48e5",
+  "userId": "bob_02",
+  "sanitizedMessage": "Please summarise this ticket.",
+  "redactions": {},
+  "answer": "Service Busy",
+  "status": "upstream_error",
+  "latencyMs": 2001,
+  "circuitState": "CLOSED",
+  "detail": "Upstream AI unavailable"
+}
+-- Failure attempt 3
+HTTP 502 | round-trip 2.008481s
+{
+  "requestId": "b04211ec16e143399b04ab5e83d79acf",
+  "userId": "bob_02",
+  "sanitizedMessage": "Please summarise this ticket.",
+  "redactions": {},
+  "answer": "Service Busy",
+  "status": "upstream_error",
+  "latencyMs": 2003,
+  "circuitState": "OPEN",
+  "detail": "Upstream AI unavailable"
+}
+
+== 6. Circuit is now OPEN - the next call fails fast with 'Service Busy' ==
+Notice the round-trip time: no 2s wait any more.
+HTTP 503 | round-trip 0.001971s
+{
+  "requestId": "43da9257159d44d5b893fb755bcf9163",
+  "userId": "bob_02",
+  "sanitizedMessage": "Are you there?",
+  "redactions": {},
+  "answer": "Service Busy",
+  "status": "fallback",
+  "latencyMs": 0,
+  "circuitState": "OPEN",
+  "detail": "Circuit breaker is open; upstream temporarily isolated"
+}
+-- Circuit breaker state
+{
+  "environment": "development",
+  "circuitBreaker": {
+    "state": "OPEN",
+    "consecutiveFailures": 3,
+    "failureThreshold": 3,
+    "recoveryTimeoutSeconds": 15.0,
+    "retryInSeconds": 14.93,
+    "lastError": "MockAIError"
+  },
+  "mockAI": {
+    "delaySeconds": 2.0,
+    "failureMode": "always",
+    "pendingNextFailures": 0
+  },
+  "failureInjectionEnabled": true,
+  "audit": {
+    "path": "/var/folders/5_/yc84cx7x7hz779fkj6b3thqw0000gn/T/guardian-demo.DwwARd/audit_log.json",
+    "encryption": "Fernet (AES-128-CBC + HMAC-SHA256)",
+    "tamperEvidentChain": true
+  },
+  "sanitizer": {
+    "redactionMarkers": [
+      "<REDACTED: EMAIL>",
+      "<REDACTED: CREDIT_CARD>",
+      "<REDACTED: SSN>"
+    ],
+    "detects": [
+      "emails",
+      "13-19 digit cards",
+      "9-digit SSNs"
+    ]
+  }
+}
+
+== 7. Recovery - reset the breaker and restore the mock AI ==
+{
+  "status": "ok",
+  "mockAI": {
+    "delaySeconds": 2.0,
+    "failureMode": "never",
+    "pendingNextFailures": 0
+  }
+}
+{
+  "status": "ok",
+  "circuitBreaker": {
+    "state": "CLOSED",
+    "consecutiveFailures": 0,
+    "failureThreshold": 3,
+    "recoveryTimeoutSeconds": 15.0,
+    "retryInSeconds": 0.0,
+    "lastError": null
+  }
+}
+-- Service is healthy again
+HTTP 200 | round-trip 2.007164s
+{
+  "requestId": "15332f0d1b03461f88687295b3b82eae",
+  "userId": "carol_03",
+  "sanitizedMessage": "Welcome back!",
+  "redactions": {},
+  "answer": "Generated Answer: This is a simulated AI response based on the sanitized request (13 chars). Preview: 'Welcome back!'",
+  "status": "ok",
+  "latencyMs": 2001,
+  "circuitState": "CLOSED"
+}
+
+== 8. Audit verification and authorised decryption ==
+-- Tamper-evident hash chain
+{
+  "valid": true,
+  "entries": 6,
+  "brokenAt": null,
+  "reason": null
+}
+-- Latest audit entry with decrypted original (admin only)
+{
+  "total": 6,
+  "offset": 0,
+  "limit": 1,
+  "entries": [
+    {
+      "id": "aud_20261204055359_b80328faea44",
+      "timestamp": "2026-12-04T05:53:59.977811+00:00",
+      "requestId": "15332f0d1b03461f88687295b3b82eae",
+      "userId": "carol_03",
+      "originalEncrypted": "gAAAAABrElV3E_l7pj7VYmqYIXSQLwjV4R6SdTPs4InB4ZgEDwW7cApmJbMM2fU_e9ZNPTtu1x8rHKMFXfuVTwiOROOtvlx8yg==",
+      "originalFingerprint": "5ae2d49aedd0ab547e132161c3a42b06439860f301eea98be894551958d23fc8",
+      "redactedMessage": "Welcome back!",
+      "redactions": {},
+      "status": "ok",
+      "httpStatus": 200,
+      "answer": "Generated Answer: This is a simulated AI response based on the sanitized request (13 chars). Preview: 'Welcome back!'",
+      "latencyMs": 2001,
+      "circuitState": "CLOSED",
+      "prevHash": "578e1b68032948afae0a61d74de200b1b57d200f008f18cffa4c28037d265a70",
+      "entryHash": "ada71d2a7cb9e4c7089e28f9073f413a09b15d34377c4a8ceb580bf341a2aeb6",
+      "originalMessage": "Welcome back!"
+    }
+  ]
+}
+
+== Demo complete ==
+Audit database : /var/folders/5_/yc84cx7x7hz779fkj6b3thqw0000gn/T//guardian-demo.DwwARd/audit_log.json
+Server log     : /var/folders/5_/yc84cx7x7hz779fkj6b3thqw0000gn/T//guardian-demo.DwwARd/server.log
